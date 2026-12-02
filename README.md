@@ -115,7 +115,7 @@ A pre-built multi-arch image (amd64 + arm64) is published to GHCR on two channel
 | Tag                           | Moves when                     | Use it for                                                |
 | ----------------------------- | ------------------------------ | --------------------------------------------------------- |
 | `:latest`                     | A release is tagged.           | Most installs.                                            |
-| `:v<version>`, e.g. `:v1.0.0` | Never (one per release).       | Pinning a release.                                        |
+| `:v<version>`, e.g. `:v1.1.0` | Never (one per release).       | Pinning a release.                                        |
 | `:edge`                       | Every change merged to `main`. | Trying fixes before the next release. Expect rough edges. |
 | `:sha-<commit>`               | Never (one per merge).         | Pinning one exact `main` build.                           |
 | `:branch-<branch>`            | Every push to an open PR.      | Testing one unmerged change. Expect rough edges.          |
@@ -133,7 +133,7 @@ curl -fsSL https://raw.githubusercontent.com/Mx772/minecraft-server-manager/main
 
 Run it again any time to upgrade; it keeps your data, your `.env`, and any edits you made to the
 compose file. `--help` lists the rest: `--dir`, `--port`, `--bind 127.0.0.1` for a reverse-proxy
-setup, `--tag v1.0.0` to pin a version, and `--uninstall`.
+setup, `--tag v1.1.0` to pin a version, and `--uninstall`.
 
 Prefer to drive it yourself, or using Portainer/Dockge? Grab the
 [docker-compose.yml](docker-compose.yml) from the repo root, set **one** variable, and start:

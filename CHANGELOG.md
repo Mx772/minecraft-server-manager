@@ -7,6 +7,18 @@ its own dated entry.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-02
+
+Automation replaces Schedules: timed steps with warnings, conditions, templates, event triggers,
+and file steps (#26). Crash reports get their own tab with dismiss (#25), and edits made in the mod
+config editor can now be kept through pack updates (#24).
+
+### Before you upgrade
+
+- **Back up the data folder first**, as before any upgrade. Migration 042 applies on boot and
+  carries every existing schedule over as an automation. There are no new environment variables,
+  and the compose file is unchanged.
+
 ### Added
 
 - **Automation page, with timed steps.** An automation is a cron schedule plus an ordered list of steps,
@@ -39,6 +51,15 @@ its own dated entry.
 - Event types `automation-template-created` and `automation-template-deleted`.
 - Event types `automation-created`, `automation-updated`, `automation-toggled`, `automation-deleted`,
   `automation-fired`, and `automation-failed` (the last is a Discord alert).
+- **A Crashes tab** under Monitoring (#25). Each crash report has **Dismiss**, and the header has
+  **Dismiss All**; both delete the report file so a rescan does not bring it back. Opening the tab
+  also drops reports whose file is gone.
+- **Keep config edits through pack updates** (#24). The mod config editor shows whether a file is
+  customized and offers **Keep My Changes When the Pack Updates**, which adds the saved file to
+  customizations. Customized files carry a **Customized** badge on the Configs list.
+- **A Form view for SNBT config files** (FTB-style `.snbt`) (#24), with typed fields and dropdowns
+  for listed valid values. Saving writes the file back byte for byte apart from your changes.
+- **A jump-to-top button** that appears once a long page is scrolled down.
 
 ### Changed
 
@@ -46,6 +67,8 @@ its own dated entry.
   replaced by Automation, `/api/automations`, and new tables. Existing schedules carry over
   automatically as one-step automations with the same timing, on/off state, and last run, and
   `/schedules` redirects to the new page. The old table is kept, unused, for one release.
+- **Crash reports moved out of History** into the Crashes tab (#25). The unread badge, the
+  **Latest Crash** button, and the Live tab's links point there. History is the event log only.
 
 ## [1.0.0] - 2026-11-21
 

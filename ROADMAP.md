@@ -16,6 +16,8 @@ request for it is reviewed, verified on a real panel and merged.
 
 The full notes for each release are in [CHANGELOG.md](CHANGELOG.md).
 
+- ✅ **1.1.0**: Automation replaces Schedules (timed steps, conditions, templates, event triggers, file steps); a
+  Crashes tab with dismiss; config edits kept through pack updates and a Form view for SNBT files
 - ✅ **1.0.0**: this fork's first release, with its own version numbers from here on: everything in upstream 0.15.0
   but the website (game port changes, backup retention, modpack and loader version pickers, mod configs, console
   autocomplete, settings that save only what changed), plus a Discord chat bridge, pack profiles, customizations
