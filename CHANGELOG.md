@@ -7,6 +7,13 @@ its own dated entry.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Servers start again after moving the panel to a new machine.** When the data folder's files
+  belonged to a different user and the server image had not been downloaded yet, starting, rebuilding,
+  or upgrading a server failed with "The server image is missing" every time. The panel now downloads
+  the image first. Deleting a server in the same situation is fixed too.
+
 ## [1.1.0] - 2026-12-02
 
 Automation replaces Schedules: timed steps with warnings, conditions, templates, event triggers,

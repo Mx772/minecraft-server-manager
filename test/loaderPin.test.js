@@ -728,3 +728,39 @@ test('Quilt offers follow the real list order: a release pin gets a release, a b
   assert.equal(row(release).latest_version, '0.30.1', 'never pushed onto a beta');
   assert.equal(row(beta).latest_version, '0.31.0-beta.4');
 });
+
+test('changing mcVersion clears version-specific pins (Forge, NeoForge, Paper, Purpur) and keeps independent ones', async () => {
+  const forge = seed('srv_lp_patch_forge', { type: 'FORGE', env: { FORGE_VERSION: '47.4.10', MOTD: 'kept' } });
+  const rForge = await app.req('PATCH', `/api/servers/${forge}`, { cookie, body: { mcVersion: '1.21.1' } });
+  assert.equal(rForge.status, 200);
+  assert.deepEqual(envOf(forge), { MOTD: 'kept' });
+
+  const neoforge = seed('srv_lp_patch_nf', { type: 'NEOFORGE', env: { NEOFORGE_VERSION: '21.1.72' } });
+  servers.updateServer(neoforge, { mcVersion: '1.21.4' }, { actor: 'test' });
+  assert.equal(envOf(neoforge).NEOFORGE_VERSION, undefined);
+
+  const paper = seed('srv_lp_patch_paper', { type: 'PAPER', env: { PAPER_BUILD: '232', MOTD: 'kept' } });
+  const paperRes = servers.updateServer(paper, { mcVersion: '1.21.5' }, { actor: 'test' });
+  assert.deepEqual(envOf(paper), { MOTD: 'kept' });
+  assert.deepEqual(paperRes.clearedPins, [{ key: 'PAPER_BUILD', value: '232' }]);
+
+  const purpur = seed('srv_lp_patch_purpur', { type: 'PURPUR', env: { PURPUR_BUILD: '2329' } });
+  const purpurRes = servers.updateServer(purpur, { mcVersion: '1.21.4' }, { actor: 'test' });
+  assert.equal(envOf(purpur).PURPUR_BUILD, undefined);
+  assert.deepEqual(purpurRes.clearedPins, [{ key: 'PURPUR_BUILD', value: '2329' }]);
+
+  const fabric = seed('srv_lp_patch_fabric', { type: 'FABRIC', env: { FABRIC_LOADER_VERSION: '0.16.10' } });
+  const rFabric = await app.req('PATCH', `/api/servers/${fabric}`, { cookie, body: { mcVersion: '1.21.5' } });
+  assert.equal(rFabric.status, 200);
+  assert.equal(envOf(fabric).FABRIC_LOADER_VERSION, '0.16.10');
+
+  // Providing a new build in the same update keeps the new build.
+  const replaced = seed('srv_lp_patch_replace', { type: 'PAPER', env: { PAPER_BUILD: '232' } });
+  const replacedRes = servers.updateServer(
+    replaced,
+    { mcVersion: '1.21.5', env: { PAPER_BUILD: '114' } },
+    { actor: 'test' }
+  );
+  assert.equal(envOf(replaced).PAPER_BUILD, '114');
+  assert.deepEqual(replacedRes.clearedPins, []);
+});

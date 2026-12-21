@@ -179,21 +179,31 @@ const CONSOLE_REPLAY_BYTES = 256 * 1024;
 // window is dropped. The shared upstream is NEVER paused for one slow client -
 // that would freeze the console for every other admin watching the same server.
 const CONSOLE_SLOW_SOCKET_BYTES = 4 * 1024 * 1024;
+const CONSOLE_HARD_SOCKET_BYTES = 16 * 1024 * 1024;
 const CONSOLE_SLOW_GRACE_MS = 5_000;
+const CONSOLE_SLOW_CHECK_MS = 1000;
 // How long upstream log chunks are batched before one frame goes to each tab.
 const CONSOLE_FLUSH_MS = 40;
 
-function dropSlowConsoleSubs(broker) {
-  const now = Date.now();
+function dropSlowConsoleSubs(broker, now = Date.now()) {
   for (const s of broker.subs) {
-    const backed = s.ws && s.ws.readyState === s.ws.OPEN && s.ws.bufferedAmount > CONSOLE_SLOW_SOCKET_BYTES;
-    if (!backed) {
+    const open = s.ws && s.ws.readyState === s.ws.OPEN;
+    if (!open) {
       s.slowSince = 0;
       continue;
     }
-    if (!s.slowSince) {
+    const buffered = s.ws.bufferedAmount;
+    const overHard = buffered >= CONSOLE_HARD_SOCKET_BYTES;
+    const overSoft = buffered > CONSOLE_SLOW_SOCKET_BYTES;
+    if (!overSoft) {
+      s.slowSince = 0;
+      continue;
+    }
+    if (!overHard && !s.slowSince) {
       s.slowSince = now;
-    } else if (now - s.slowSince > CONSOLE_SLOW_GRACE_MS) {
+      continue;
+    }
+    if (overHard || now - s.slowSince > CONSOLE_SLOW_GRACE_MS) {
       s.dropped = true;
       broker.subs.delete(s);
       try {
@@ -209,6 +219,10 @@ function dropSlowConsoleSubs(broker) {
 /** Tear the broker down when its upstream stream is finished for good. */
 function stopConsoleBroker(serverId, broker) {
   broker.stopped = true;
+  if (broker.slowTimer) {
+    clearInterval(broker.slowTimer);
+    broker.slowTimer = null;
+  }
   try {
     if (broker.follower) broker.follower.stop();
   } catch {
@@ -221,7 +235,9 @@ function subscribeConsole(serverId, sub) {
   let broker = consoleBrokers.get(serverId);
   if (broker && broker.stopped) broker = null; // dead follow - start a fresh one
   if (!broker) {
-    broker = { subs: new Set(), follower: null, buffer: [], bufferBytes: 0, stopped: false };
+    broker = { subs: new Set(), follower: null, buffer: [], bufferBytes: 0, stopped: false, slowTimer: null };
+    broker.slowTimer = setInterval(() => dropSlowConsoleSubs(broker), CONSOLE_SLOW_CHECK_MS);
+    broker.slowTimer.unref();
     consoleBrokers.set(serverId, broker);
     followLogs(serverId, { tail: 300 })
       .then((follower) => {
@@ -307,9 +323,7 @@ function subscribeConsole(serverId, sub) {
   return () => {
     broker.subs.delete(sub);
     if (broker.subs.size === 0 && consoleBrokers.get(serverId) === broker) {
-      consoleBrokers.delete(serverId);
-      broker.stopped = true;
-      if (broker.follower) broker.follower.stop();
+      stopConsoleBroker(serverId, broker);
     }
   };
 }
@@ -484,4 +498,11 @@ function announceConsoleAction(serverId, command) {
   });
 }
 
-module.exports = { attachWebSockets, originAllowed };
+module.exports = {
+  attachWebSockets,
+  originAllowed,
+  dropSlowConsoleSubs,
+  CONSOLE_SLOW_SOCKET_BYTES,
+  CONSOLE_HARD_SOCKET_BYTES,
+  CONSOLE_SLOW_GRACE_MS,
+};

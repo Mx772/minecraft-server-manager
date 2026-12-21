@@ -45,7 +45,8 @@ function isBlockedIpv4(ip, { allowPrivate = false } = {}) {
   if (a === 192 && b === 168) return true; // private
   if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64/10
   if (a === 192 && b === 0 && p[2] === 0) return true; // IETF protocol assignments 192.0.0/24
-  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking 198.18/15
+  // 198.18.0.0/15 is intentionally allowed: proxy tools with fake-IP DNS
+  // (Clash, sing-box) hand out addresses in this range for public domains.
   return false;
 }
 

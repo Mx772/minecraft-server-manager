@@ -203,10 +203,17 @@ function resolveImage(server, { javaTagHint } = {}) {
  */
 function mergeExtraPorts(server) {
   const bluemapPorts = require('./map').extraPortsFor(server.id);
-  const userPorts = (server.extraPorts || []).map((p) => ({
-    container: `${p.containerPort}/${p.protocol}`,
-    host: p.hostPort,
-  }));
+  const userPorts = (server.extraPorts || []).flatMap((p) => {
+    const protos = p.protocol === 'both' ? ['tcp', 'udp'] : [p.protocol];
+    return protos.map((proto) => ({
+      container: `${p.containerPort}/${proto}`,
+      host: p.hostPort,
+      // An admin adds an extra port for players to reach (voice chat, a web map they host themselves),
+      // so it is published like the game port (GAME_BIND_HOST). BlueMap's port stays private: the
+      // panel serves the map through its own authenticated proxy.
+      public: true,
+    }));
+  });
   return [...bluemapPorts, ...userPorts];
 }
 
@@ -516,7 +523,11 @@ async function ensureOwnership(id) {
     return; // no data dir yet
   }
   if (st.uid === ids.uid && st.gid === ids.gid) return; // already ours - fast path
-  await containers.chownDataDir(dir, resolveImage(mustGet(id)), ids.uid, ids.gid);
+  // The chown runs in a container of the server's own image, which a freshly
+  // migrated host has not pulled yet.
+  const image = resolveImage(mustGet(id));
+  await images.ensureImage(image);
+  await containers.chownDataDir(dir, image, ids.uid, ids.gid);
 }
 
 /**
@@ -807,6 +818,17 @@ function assertInitHeapFits(env, heapMb) {
  * semantics, quota/pin checks, blank-clears-a-key). updateServer runs the
  * UPDATE + event on top of this.
  */
+// Loader build pins tied to a single Minecraft version. Changing mcVersion
+// leaves a numeric pin pointing at a build that does not exist for the new
+// version (or on Paper, an unrelated early build); keywords like "latest"
+// follow the new version on their own and stay.
+const MC_VERSION_PINS = {
+  FORGE: 'FORGE_VERSION',
+  NEOFORGE: 'NEOFORGE_VERSION',
+  PAPER: 'PAPER_BUILD',
+  PURPUR: 'PURPUR_BUILD',
+};
+
 function computeServerDiff(id, changes) {
   const before = mustGet(id);
   const columns = {
@@ -845,16 +867,30 @@ function computeServerDiff(id, changes) {
     sets.push('tags_json = ?');
     params.push(JSON.stringify(changes.tags));
   }
-  if (changes.env || changes.heapMb !== undefined) {
-    assertInitHeapFits(changes.env || before.env, changes.heapMb ?? before.heap_mb);
+  let effectiveEnv = changes.env ? { ...changes.env } : null;
+  const clearedPins = [];
+  const versionPinKey = diff.mcVersion ? MC_VERSION_PINS[before.type] : null;
+  if (versionPinKey) {
+    const oldPin = (before.env || {})[versionPinKey];
+    const nextEnv = effectiveEnv || { ...(before.env || {}) };
+    const candidatePin = nextEnv[versionPinKey];
+    // Clear numeric build pins unless this update explicitly supplied a different pin.
+    if (candidatePin && /^\d/.test(candidatePin) && (!effectiveEnv || candidatePin === oldPin)) {
+      delete nextEnv[versionPinKey];
+      effectiveEnv = nextEnv;
+      clearedPins.push({ key: versionPinKey, value: candidatePin });
+    }
   }
-  if (changes.env) {
+  if (effectiveEnv || changes.heapMb !== undefined) {
+    assertInitHeapFits(effectiveEnv || before.env, changes.heapMb ?? before.heap_mb);
+  }
+  if (effectiveEnv) {
     // The type column is not editable here, so the pinning check runs against
     // the server's existing type with the incoming env (issue #22).
-    require('./packPins').assertPinnedPackEnv(before.type, changes.env);
+    require('./packPins').assertPinnedPackEnv(before.type, effectiveEnv);
     diff.env = ['(changed)', '(changed)'];
     sets.push('env_json = ?');
-    params.push(JSON.stringify(changes.env));
+    params.push(JSON.stringify(effectiveEnv));
     needsRecreate = true;
   }
   if (changes.containerName !== undefined) {
@@ -901,7 +937,7 @@ function computeServerDiff(id, changes) {
     params.push(changes[flag] ? 1 : 0);
   }
 
-  return { diff, sets, params, needsRecreate };
+  return { diff, sets, params, needsRecreate, effectiveEnv, clearedPins };
 }
 
 /**
@@ -911,7 +947,7 @@ function computeServerDiff(id, changes) {
  */
 function summarizeServerChanges(id, changes) {
   const before = mustGet(id);
-  const { diff, needsRecreate } = computeServerDiff(id, changes);
+  const { diff, needsRecreate, effectiveEnv } = computeServerDiff(id, changes);
   const { getField } = require('../config/field-catalog');
   const rows = [];
 
@@ -958,9 +994,9 @@ function summarizeServerChanges(id, changes) {
 
   for (const [key, [beforeVal, afterVal]] of Object.entries(diff)) {
     if (key === 'env') {
-      for (const envKey of new Set([...Object.keys(before.env || {}), ...Object.keys(changes.env || {})])) {
+      for (const envKey of new Set([...Object.keys(before.env || {}), ...Object.keys(effectiveEnv || {})])) {
         const b = (before.env || {})[envKey];
-        const a = (changes.env || {})[envKey];
+        const a = (effectiveEnv || {})[envKey];
         if (String(b ?? null) === String(a ?? null)) continue;
         push(getField('env', envKey)?.label ?? envKey, b, a, true);
       }
@@ -979,8 +1015,8 @@ function summarizeServerChanges(id, changes) {
 /** Update config fields; computes a diff event and flags recreate needs. */
 function updateServer(id, changes, { actor = 'system' } = {}) {
   const before = mustGet(id);
-  const { diff, sets, params, needsRecreate } = computeServerDiff(id, changes);
-  if (!sets.length) return { server: before, needsRecreate: false };
+  const { diff, sets, params, needsRecreate, effectiveEnv, clearedPins } = computeServerDiff(id, changes);
+  if (!sets.length) return { server: before, needsRecreate: false, clearedPins: [] };
   if (needsRecreate) sets.push('pending_recreate = 1');
   db.run(`UPDATE servers SET ${sets.join(', ')} WHERE id = ?`, ...params, id);
   // update_policy / mc_version feed the outdated-count query.
@@ -989,9 +1025,9 @@ function updateServer(id, changes, { actor = 'system' } = {}) {
   // its env var is set and never takes one out, so without this the last value
   // stayed in server.properties for good (#113).
   let propertiesRemoved = [];
-  if (changes.env) {
+  if (effectiveEnv) {
     const cleared = Object.keys(before.env || {}).filter(
-      (key) => !Object.prototype.hasOwnProperty.call(changes.env, key) && envPropMap.has(key)
+      (key) => !Object.prototype.hasOwnProperty.call(effectiveEnv, key) && envPropMap.has(key)
     );
     if (cleared.length) {
       propertiesRemoved = removeServerProperties(
@@ -1006,9 +1042,14 @@ function updateServer(id, changes, { actor = 'system' } = {}) {
     actor,
     type: 'config-changed',
     summary: `Configuration changed: ${Object.keys(diff).join(', ')}${needsRecreate ? ' (rebuild required)' : ''}.`,
-    details: { diff, needsRecreate, ...(propertiesRemoved.length ? { propertiesRemoved } : {}) },
+    details: {
+      diff,
+      needsRecreate,
+      ...(propertiesRemoved.length ? { propertiesRemoved } : {}),
+      ...(clearedPins.length ? { clearedPins } : {}),
+    },
   });
-  return { server: getServer(id), needsRecreate };
+  return { server: getServer(id), needsRecreate, clearedPins };
 }
 
 /**
@@ -1218,7 +1259,9 @@ async function deleteServerImpl(
       // panel runs as a different host user it can't delete them (EACCES/EPERM);
       // fall back to a root container that removes the directory for us.
       if (err.code === 'EACCES' || err.code === 'EPERM') {
-        await containers.removeDataDir(dir, resolveImage(server));
+        const image = resolveImage(server);
+        await images.ensureImage(image); // may be absent on a migrated host
+        await containers.removeDataDir(dir, image);
         await fsp.rm(dir, { recursive: true, force: true }); // no-op if the container cleared it
       } else {
         throw err;
@@ -1766,6 +1809,7 @@ module.exports = {
   setConsoleLabel,
   previewCreateSpec,
   previewServerSpec,
+  mergeExtraPorts,
   parseProperties,
   writeServerProperties,
   setServerProperty,

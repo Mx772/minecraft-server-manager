@@ -178,3 +178,51 @@ test('PATCH rejects an invalid containerName with 400', async () => {
   const r = await app.req('PATCH', `/api/servers/${id}`, { cookie, body: { containerName: '../nope' } });
   assert.equal(r.status, 400);
 });
+
+test('validateOverrides accepts TCP+UDP on the same host port via "both" or paired tcp/udp rows', async () => {
+  await assert.doesNotReject(() =>
+    dockerSpec.validateOverrides(
+      { extraPorts: [{ hostPort: 20001, containerPort: 19132, protocol: 'both', label: 'Geyser' }] },
+      { previousExtraPorts: [{ hostPort: 20001 }] }
+    )
+  );
+  await assert.doesNotReject(() =>
+    dockerSpec.validateOverrides(
+      {
+        extraPorts: [
+          { hostPort: 20002, containerPort: 19132, protocol: 'tcp' },
+          { hostPort: 20002, containerPort: 19132, protocol: 'udp' },
+        ],
+      },
+      { previousExtraPorts: [{ hostPort: 20002 }] }
+    )
+  );
+  await assert.rejects(
+    () =>
+      dockerSpec.validateOverrides(
+        {
+          extraPorts: [
+            { hostPort: 20003, containerPort: 19132, protocol: 'both' },
+            { hostPort: 20003, containerPort: 19133, protocol: 'udp' },
+          ],
+        },
+        { previousExtraPorts: [{ hostPort: 20003 }] }
+      ),
+    /used by more than one/
+  );
+});
+
+test('PATCH /api/servers/:id accepts protocol "both" and mergeExtraPorts expands it to tcp and udp', async () => {
+  const id = app.seedServer('srv_bothproto');
+  const servers = require('../src/services/servers');
+  const containers = require('../src/docker/containers');
+  const r = await app.req('PATCH', `/api/servers/${id}`, {
+    cookie,
+    body: { extraPorts: [{ hostPort: 20004, containerPort: 19132, protocol: 'both', label: 'Geyser' }] },
+  });
+  assert.equal(r.status, 200);
+  const srv = servers.getServer(id);
+  const bindings = containers.portBindings({ game: srv.port_game, rcon: srv.port_rcon }, servers.mergeExtraPorts(srv));
+  assert.deepEqual(bindings['19132/tcp'], [{ HostPort: '20004' }]);
+  assert.deepEqual(bindings['19132/udp'], [{ HostPort: '20004' }]);
+});

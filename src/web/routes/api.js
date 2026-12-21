@@ -1464,12 +1464,6 @@ router.post(
     // A stale row (applied elsewhere since the check) changes nothing: refuse
     // it rather than rebuild without the backup the Updates page promises.
     if (!versionChanging && !buildChanging) throw httpError(409, 'This server is already on that version.');
-    // A Forge or NeoForge build exists for one Minecraft version, so a pin
-    // left in place across a version change names a build the image can't
-    // install. It is cleared, unless this request pins the new build itself.
-    // Only a build number is: "latest"/"beta"/"recommended" follow the version.
-    const mcPinKey = { FORGE: 'FORGE_VERSION', NEOFORGE: 'NEOFORGE_VERSION' }[server.type];
-    const clearsPinKey = versionChanging && mcPinKey && !(targetLoaderBuild && envKey === mcPinKey) ? mcPinKey : null;
     const taskId = tasks.run(
       versionChanging
         ? `Updating Minecraft version on ${server.display_name}…`
@@ -1494,16 +1488,15 @@ router.post(
         t.step('Applying new version…');
         const changes = {};
         if (versionChanging) changes.mcVersion = targetVersion;
-        // Re-read: a settings save made while the backup ran must survive.
-        const env = { ...requireServer(server.id).env };
-        let clearedPin = null;
-        if (clearsPinKey && /^\d/.test(env[clearsPinKey] || '')) {
-          clearedPin = env[clearsPinKey];
-          delete env[clearsPinKey];
+        if (targetLoaderBuild && envKey) {
+          // Re-read: a settings save made while the backup ran must survive.
+          changes.env = { ...requireServer(server.id).env, [envKey]: targetLoaderBuild };
         }
-        if (targetLoaderBuild && envKey) env[envKey] = targetLoaderBuild;
-        if (clearedPin || (targetLoaderBuild && envKey)) changes.env = env;
-        servers.updateServer(server.id, changes, { actor });
+        // servers.updateServer clears any stale MC-version-specific loader pin
+        // (FORGE_VERSION, NEOFORGE_VERSION, PAPER_BUILD, PURPUR_BUILD) when
+        // mcVersion changes without an explicit replacement for that pin.
+        const updated = servers.updateServer(server.id, changes, { actor });
+        const clearedPin = updated.clearedPins?.[0]?.value ?? null;
         t.step('Rebuilding the server…');
         await servers.recreateServer(server.id, { actor });
         // From/to name what actually moved: the Minecraft version, or the build.

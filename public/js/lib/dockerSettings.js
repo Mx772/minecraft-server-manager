@@ -48,7 +48,7 @@ export function initDockerSettings(ids) {
       <input class="input w-28 font-mono" type="number" min="1024" max="65535" placeholder="Host port" data-port-host>
       <span class="text-ink-faint">&rarr;</span>
       <input class="input w-28 font-mono" type="number" min="1" max="65535" placeholder="Container port" data-port-container>
-      <select class="input w-24" data-port-proto><option value="tcp">TCP</option><option value="udp">UDP</option></select>
+      <select class="input w-28" data-port-proto><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option></select>
       <input class="input min-w-32 flex-1" placeholder="Label (optional)" data-port-label>
       <button type="button" class="icon-btn shrink-0 hover:text-danger" aria-label="Remove port mapping">${REMOVE_ICON_SVG}</button>`;
     row.querySelector('[data-port-host]').value = value.hostPort || '';

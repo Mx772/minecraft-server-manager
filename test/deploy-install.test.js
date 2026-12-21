@@ -191,6 +191,37 @@ test('the installer refuses to run on a machine it does not support', () => {
   assert.match(arch.out, /unsupported architecture riscv64/);
 });
 
+test('do_uninstall reads from pipe when fed and fails cleanly without a tty when piped empty', () => {
+  const tmpDir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'msm-uninstall-test-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'docker-compose.yml'), 'services: {}\n');
+    let refusedOut = '';
+    try {
+      execFileSync(
+        'bash',
+        ['-c', `source ${JSON.stringify(SCRIPT)}; DIR=${q(tmpDir)}; SUDO=; require_root() { :; }; do_uninstall`],
+        { input: 'no\n', encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }
+      );
+      assert.fail('expected do_uninstall to abort when answered no');
+    } catch (err) {
+      assert.notEqual(err.status, 0);
+      refusedOut = `${err.stdout || ''}${err.stderr || ''}`;
+    }
+    assert.match(refusedOut, /nothing was changed/);
+    assert.ok(fs.existsSync(path.join(tmpDir, 'docker-compose.yml')));
+
+    // With stdin closed (exhausted pipe) and no controlling tty (setsid),
+    // do_uninstall fails cleanly telling the operator to pass --yes.
+    const noTty = shStatus(
+      `setsid -w bash -c 'source ${q(SCRIPT)}; DIR=${q(tmpDir)}; SUDO=; require_root() { :; }; do_uninstall </dev/null'`
+    );
+    assert.notEqual(noTty.status, 0);
+    assert.match(noTty.out, /pass --yes|nothing was changed/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The full install / upgrade / uninstall scenarios need Linux and a fake docker
 // on PATH. `pnpm run test:deploy` runs them in a container; this only reaches

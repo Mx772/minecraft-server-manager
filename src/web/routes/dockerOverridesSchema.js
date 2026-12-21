@@ -28,7 +28,7 @@ const dockerOverridesSchema = {
       z.object({
         hostPort: z.coerce.number().int().min(1024).max(65535),
         containerPort: z.coerce.number().int().min(1).max(65535),
-        protocol: z.enum(['tcp', 'udp']),
+        protocol: z.enum(['tcp', 'udp', 'both']),
         label: z.string().trim().max(40).optional(),
       })
     )

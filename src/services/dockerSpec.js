@@ -110,15 +110,22 @@ async function validateOverrides(
       errors.push(`Extra port mapping has an invalid container port: ${p.containerPort}`);
       continue;
     }
-    if (!['tcp', 'udp'].includes(p.protocol)) {
-      errors.push(`Extra port mapping protocol must be "tcp" or "udp", got "${p.protocol}".`);
+    if (!['tcp', 'udp', 'both'].includes(p.protocol)) {
+      errors.push(`Extra port mapping protocol must be "tcp", "udp", or "both", got "${p.protocol}".`);
       continue;
     }
-    if (seenPorts.has(hostPort)) {
-      errors.push(`Host port ${hostPort} is used by more than one extra port mapping.`);
-      continue;
+    const protos = p.protocol === 'both' ? ['tcp', 'udp'] : [p.protocol];
+    let conflict = false;
+    for (const proto of protos) {
+      const key = `${hostPort}/${proto}`;
+      if (seenPorts.has(key)) {
+        errors.push(`Host port ${hostPort} (${proto.toUpperCase()}) is used by more than one extra port mapping.`);
+        conflict = true;
+      } else {
+        seenPorts.add(key);
+      }
     }
-    seenPorts.add(hostPort);
+    if (conflict) continue;
     if (previousHostPorts.has(hostPort)) continue; // unchanged from this server's own current config
     if (!(await isPortFree(hostPort))) errors.push(`Host port ${hostPort} is already in use.`);
   }
