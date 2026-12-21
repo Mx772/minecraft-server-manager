@@ -7,12 +7,58 @@ its own dated entry.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
+Rootless Podman support, a setting for the address player ports are published on, and extra ports
+that carry TCP and UDP together. Servers also start again after moving the panel to a new machine
+(#29).
+
+### Before you upgrade
+
+- **Back up the data folder first**, as before any upgrade. There are no new migrations, and the
+  compose file is unchanged. The new environment variables (`GAME_BIND_HOST`, `MAX_CONFIG_FILES`, and
+  `PODMAN_HOST`) are all optional.
+
+### Added
+
+- **Rootless Podman support.** The panel finds the Podman socket by itself, or uses the one set in
+  `PODMAN_HOST`, and labels server data folders so they work with SELinux enforcing. The repo has a
+  quadlet unit and a podman-compose file that use the published image. See
+  [docs/podman.md](https://github.com/Mx772/minecraft-server-manager/blob/main/docs/podman.md).
+- **`GAME_BIND_HOST`** sets the IP address the player ports are published on: the game port, the
+  Bedrock port, and the extra ports added under Advanced Docker Settings. Set it to `0.0.0.0` when the
+  Docker daemon defaults to `127.0.0.1` and players cannot connect. RCON and the live map never use it.
+  Each server picks it up the next time it is rebuilt.
+- **TCP + UDP extra ports.** An extra port mapping can carry both protocols in one row, and separate
+  TCP and UDP rows can share a host port.
+- **`MAX_CONFIG_FILES`** sets how many config files the Configs tab lists per server (1500 by default).
+  The tab now says when the list was cut short, and the world's own server configs are listed first so
+  they are not the ones left out.
+
+### Changed
+
+- **Changing the Minecraft version clears a pinned Paper or Purpur build number too**, as it already
+  did for Forge and NeoForge, and it now happens when the version is changed in the settings as well as
+  from the Updates page. A pin set in the same change is kept, and so are keywords such as `latest`.
+- **Hide Console Noise** also hides the `Rcon connection from: /…` lines that Minecraft 1.12.2 and older
+  log on every poll.
+
 ### Fixed
 
 - **Servers start again after moving the panel to a new machine.** When the data folder's files
   belonged to a different user and the server image had not been downloaded yet, starting, rebuilding,
   or upgrading a server failed with "The server image is missing" every time. The panel now downloads
   the image first. Deleting a server in the same situation is fixed too.
+- **Downloads work behind proxy tools that use fake-IP DNS** (Clash, sing-box). Their `198.18.0.0/15`
+  addresses are no longer refused as private.
+- **A failed write while exporting a blueprint or a client pack** now reports an error instead of
+  leaving the export hanging.
+- **A stalled console tab can no longer grow the panel's memory without limit.** It is disconnected
+  once too much output is waiting for it, even if the server has gone quiet.
+- **The panel's cache of database statements is now capped**, so memory use stays level on a
+  long-running panel.
+- **Uninstalling through a piped install script** can ask for confirmation again. With no terminal
+  attached, it stops and says to pass `--yes`.
 
 ## [1.1.0] - 2026-12-02
 
