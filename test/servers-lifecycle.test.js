@@ -58,6 +58,7 @@ containers.killContainer = track('kill');
 containers.inspectStatus = async () => inspect;
 containers.removeStaleNameConflict = track('removeStale', false);
 containers.chownDataDir = track('chown');
+containers.removeDataDir = track('removeDataDir');
 images.ensureImage = track('ensureImage');
 
 const defaults = {
@@ -692,4 +693,35 @@ test("only a person's Stop or Kill cancels a file step; internal callers still g
   await run.done;
   assert.equal(automations.listRuns(a.id)[0].status, 'ok', 'the step was left to finish');
   automations.deleteAutomation(a.id);
+});
+
+// A migrated install: files owned by another user, and the image not pulled yet.
+// The helper containers run on the server image, so the pull has to come first.
+test('starting a server whose files need a new owner pulls the image before the chown', async (t) => {
+  if (typeof process.getgid !== 'function') return t.skip('no uids on this platform');
+  const s = await create();
+  calls.length = 0;
+  const gid = process.getgid();
+  t.mock.method(process, 'getgid', () => gid + 1);
+  await servers.startServer(s.id);
+  assert.deepEqual(calls.slice(0, 2), ['ensureImage', 'chown']);
+  assert.ok(calls.includes('startContainer'));
+});
+
+test('deleting a server whose files the panel cannot remove pulls the image before the cleanup container', async (t) => {
+  const s = await create();
+  calls.length = 0;
+  const dir = dataPath('servers', s.id);
+  const realRm = fs.promises.rm;
+  let denied = false;
+  t.mock.method(fs.promises, 'rm', async (target, opts) => {
+    if (target === dir && !denied) {
+      denied = true;
+      throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+    }
+    return realRm(target, opts);
+  });
+  await servers.deleteServer(s.id, { keepWorld: false });
+  assert.ok(denied);
+  assert.deepEqual(calls.slice(-2), ['ensureImage', 'removeDataDir']);
 });

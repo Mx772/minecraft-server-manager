@@ -523,7 +523,11 @@ async function ensureOwnership(id) {
     return; // no data dir yet
   }
   if (st.uid === ids.uid && st.gid === ids.gid) return; // already ours - fast path
-  await containers.chownDataDir(dir, resolveImage(mustGet(id)), ids.uid, ids.gid);
+  // The chown runs in a container of the server's own image, which a freshly
+  // migrated host has not pulled yet.
+  const image = resolveImage(mustGet(id));
+  await images.ensureImage(image);
+  await containers.chownDataDir(dir, image, ids.uid, ids.gid);
 }
 
 /**
@@ -1255,7 +1259,9 @@ async function deleteServerImpl(
       // panel runs as a different host user it can't delete them (EACCES/EPERM);
       // fall back to a root container that removes the directory for us.
       if (err.code === 'EACCES' || err.code === 'EPERM') {
-        await containers.removeDataDir(dir, resolveImage(server));
+        const image = resolveImage(server);
+        await images.ensureImage(image); // may be absent on a migrated host
+        await containers.removeDataDir(dir, image);
         await fsp.rm(dir, { recursive: true, force: true }); // no-op if the container cleared it
       } else {
         throw err;
