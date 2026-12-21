@@ -12,9 +12,10 @@ const logger = require('../logger')('db');
 let db = null;
 
 // Prepared statements are reusable across calls in node:sqlite, so cache them
-// keyed on the SQL text instead of re-parsing on every run/get/all. The set of
-// distinct SQL strings in the panel is small and static, so this stays bounded
-// without eviction; it's cleared alongside the connection in close().
+// keyed on the SQL text instead of re-parsing on every run/get/all. An LRU
+// cap keeps memory bounded when callers build variable-length IN (?, ?, ...)
+// lists; cleared alongside the connection in close().
+const STMT_CACHE_MAX = 512;
 const stmtCache = new Map();
 
 function open() {
@@ -29,10 +30,16 @@ function open() {
 
 function prepare(sql) {
   let stmt = stmtCache.get(sql);
-  if (!stmt) {
-    stmt = open().prepare(sql);
+  if (stmt) {
+    stmtCache.delete(sql);
     stmtCache.set(sql, stmt);
+    return stmt;
   }
+  if (stmtCache.size >= STMT_CACHE_MAX) {
+    stmtCache.delete(stmtCache.keys().next().value);
+  }
+  stmt = open().prepare(sql);
+  stmtCache.set(sql, stmt);
   return stmt;
 }
 
@@ -99,4 +106,8 @@ function backupTo(destPath) {
   });
 }
 
-module.exports = { open, run, get, all, exec, transaction, close, backupTo };
+function stmtCacheSize() {
+  return stmtCache.size;
+}
+
+module.exports = { open, run, get, all, exec, transaction, close, backupTo, stmtCacheSize, STMT_CACHE_MAX };

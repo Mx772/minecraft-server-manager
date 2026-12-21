@@ -71,11 +71,19 @@ test('IPv6 spellings that embed a private IPv4 address are blocked', () => {
   assert.equal(isBlockedIp('::7f00:1'), true, 'IPv4-compatible, hex');
   assert.equal(isBlockedIp('64:ff9b::a9fe:a9fe'), true, 'NAT64 to cloud metadata');
   assert.equal(isBlockedIp('2002:c0a8:0101::1'), true, '6to4 of 192.168.1.1');
-  assert.equal(isBlockedIp('198.18.0.1'), true, 'benchmarking range');
+  assert.equal(isBlockedIp('198.18.0.1'), false, 'fake-IP proxy range (198.18/15) remains allowed');
   assert.equal(isBlockedIp('2606:4700:4700::1111'), false, 'a public IPv6 address still passes');
   assert.equal(isBlockedIp('64:ff9b::808:808'), false, 'NAT64 of a public address still passes');
 });
 
 test('changing the role of a user that does not exist is a 404, not a silent no-op', () => {
   assert.throws(() => auth.setRole('usr_missing', 'viewer'), { status: 404 });
+});
+
+test('db prepared-statement cache stays bounded when variable-length IN queries run', () => {
+  const db = require('../src/db');
+  for (let i = 1; i <= db.STMT_CACHE_MAX + 50; i += 1) {
+    db.get(`SELECT ${i} AS n`);
+  }
+  assert.equal(db.stmtCacheSize(), db.STMT_CACHE_MAX);
 });

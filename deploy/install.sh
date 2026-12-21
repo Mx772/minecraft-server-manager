@@ -388,8 +388,18 @@ do_uninstall() {
       printf 'This stops and removes the panel container. %s/data is kept.\n' "$DIR"
     fi
     printf 'Type yes to continue: '
-    local answer
-    read -r answer || answer=''
+    local answer=''
+    if [ -t 0 ]; then
+      read -r answer || answer=''
+    elif ! read -r answer; then
+      # Piped installs (curl ... | bash -s -- --uninstall) exhaust stdin on the
+      # script itself; read from the controlling terminal when one is attached.
+      if [ -r /dev/tty ] && { true </dev/tty; } 2>/dev/null; then
+        read -r answer </dev/tty || answer=''
+      else
+        die 'cannot confirm from a non-interactive pipe; pass --yes to continue.'
+      fi
+    fi
     [ "$answer" = 'yes' ] || die 'nothing was changed.'
   fi
 
