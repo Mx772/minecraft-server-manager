@@ -319,3 +319,38 @@ test('the server survives a client that drops mid-handshake', async () => {
   const r = await app.req('GET', '/api/servers', { cookie: admin });
   assert.notEqual(r.status, 500);
 });
+
+test('console: slow tabs drop at the 4 MB / 5 s grace window and immediately at the 16 MB hard ceiling', () => {
+  const {
+    dropSlowConsoleSubs,
+    CONSOLE_SLOW_SOCKET_BYTES,
+    CONSOLE_HARD_SOCKET_BYTES,
+    CONSOLE_SLOW_GRACE_MS,
+  } = require('../src/ws');
+  const makeSub = (bufferedAmount) => {
+    const errors = [];
+    const closes = [];
+    return {
+      ws: { readyState: 1, OPEN: 1, bufferedAmount, close: (code, reason) => closes.push({ code, reason }) },
+      onError: (msg) => errors.push(msg),
+      errors,
+      closes,
+    };
+  };
+  const normal = makeSub(1024);
+  const soft = makeSub(CONSOLE_SLOW_SOCKET_BYTES + 1);
+  const hard = makeSub(CONSOLE_HARD_SOCKET_BYTES);
+  const broker = { subs: new Set([normal, soft, hard]) };
+
+  dropSlowConsoleSubs(broker, 1000);
+  assert.equal(broker.subs.has(hard), false, 'hard ceiling drops immediately without waiting 5 s');
+  assert.equal(hard.closes[0].code, 1013);
+  assert.match(hard.errors[0], /disconnected/);
+  assert.equal(broker.subs.has(soft), true, 'soft threshold waits out the grace window');
+  assert.equal(broker.subs.has(normal), true);
+
+  dropSlowConsoleSubs(broker, 1000 + CONSOLE_SLOW_GRACE_MS + 1);
+  assert.equal(broker.subs.has(soft), false, 'soft threshold drops once the grace window expires');
+  assert.equal(soft.closes[0].code, 1013);
+  assert.equal(broker.subs.has(normal), true, 'healthy tab stays connected');
+});
