@@ -2,6 +2,7 @@
 
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const config = require('../config');
 const db = require('../db');
 const { dataPath, safeJoin } = require('../storage/pathGuard');
 const httpError = require('../utils/httpError');
@@ -25,7 +26,6 @@ const CONFIG_EXTENSIONS = new Set([
   '.snbt',
 ]);
 const MAX_CONFIG_BYTES = 2 * 1024 * 1024;
-const MAX_CONFIG_FILES = 1500;
 const MAX_SCAN_DEPTH = 12;
 const STAT_CONCURRENCY = 8;
 const JAR_FOLDERS = ['mods', 'plugins'];
@@ -44,7 +44,9 @@ function worldConfigRoot(server) {
 }
 
 function configRoots(serverId) {
-  return ['config', 'defaultconfigs', worldConfigRoot(mustServer(serverId))];
+  // Smallest, most server-relevant roots first, so a scan that hits the file
+  // cap drops files from config/ rather than the per-world server configs.
+  return [worldConfigRoot(mustServer(serverId)), 'defaultconfigs', 'config'];
 }
 
 /**
@@ -168,12 +170,12 @@ async function detectMods(serverId) {
   return { detected, jars: infos.size };
 }
 
-async function scanConfigs(serverId) {
+async function scanConfigs(serverId, limit) {
   const roots = configRoots(serverId);
   const serverRoot = dataPath('servers', serverId);
   const candidates = [];
   async function walk(rel, depth) {
-    if (depth > MAX_SCAN_DEPTH || candidates.length >= MAX_CONFIG_FILES) return;
+    if (depth > MAX_SCAN_DEPTH) return;
     const abs = dataPath('servers', serverId, rel);
     let entries;
     try {
@@ -189,28 +191,41 @@ async function scanConfigs(serverId) {
       if (entry.isDirectory()) await walk(child, depth + 1);
       else if (entry.isFile() && CONFIG_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) {
         candidates.push({ path: child, abs: childAbs });
-        if (candidates.length >= MAX_CONFIG_FILES) break;
       }
     }
   }
   for (const root of roots) await walk(root, 0);
 
-  const found = [];
+  // Record valid sizes by candidate index so parallel stat never reorders
+  // roots (serverconfig/ must keep priority over config/ at the cap).
+  const sizes = new Array(candidates.length).fill(-1);
   let next = 0;
   async function statNext() {
     while (next < candidates.length) {
-      const { path: filePath, abs } = candidates[next++];
-      const stat = await fsp.stat(abs).catch(() => null);
-      if (stat && stat.size <= MAX_CONFIG_BYTES) found.push({ path: filePath, size: stat.size });
+      const idx = next++;
+      const stat = await fsp.stat(candidates[idx].abs).catch(() => null);
+      if (stat && stat.size <= MAX_CONFIG_BYTES) sizes[idx] = stat.size;
     }
   }
   await Promise.all(Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statNext));
-  return found.sort((a, b) => a.path.localeCompare(b.path));
+
+  const found = [];
+  let total = 0;
+  for (let i = 0; i < candidates.length; i++) {
+    if (sizes[i] < 0) continue;
+    total += 1;
+    if (found.length < limit) found.push({ path: candidates[i].path, size: sizes[i] });
+  }
+  const truncated = total > found.length;
+  if (truncated) logger.info('The config scan reached the file limit.', { serverId, limit, total });
+  return { files: found.sort((a, b) => a.path.localeCompare(b.path)), truncated, total, limit };
 }
 
-async function list(serverId) {
+/** @param {string} serverId @param {{limit?: number}} [options] */
+async function list(serverId, { limit = config.maxConfigFiles } = {}) {
   const started = Date.now();
-  const [{ detected, jars }, files] = await Promise.all([detectMods(serverId), scanConfigs(serverId)]);
+  const [{ detected, jars }, scan] = await Promise.all([detectMods(serverId), scanConfigs(serverId, limit)]);
+  const { files, truncated, total } = scan;
   const groups = detected.map((mod) => ({
     id: mod.id,
     name: mod.name,
@@ -231,7 +246,7 @@ async function list(serverId) {
     else unassigned.push(file);
   }
   logger.debug('Listed mod configs.', { serverId, jars, files: files.length, ms: Date.now() - started });
-  return { groups, unassigned };
+  return { groups, unassigned, truncated, total, limit };
 }
 
 /** Resolve a requested config path, or throw 404 unless it is a plain config file the scan would list. */
