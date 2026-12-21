@@ -16,6 +16,8 @@ request for it is reviewed, verified on a real panel and merged.
 
 The full notes for each release are in [CHANGELOG.md](CHANGELOG.md).
 
+- ✅ **1.2.0**: rootless Podman support; a setting for the address player ports are published on; TCP + UDP extra
+  ports; servers start again after moving the panel to a new machine
 - ✅ **1.1.0**: Automation replaces Schedules (timed steps, conditions, templates, event triggers, file steps); a
   Crashes tab with dismiss; config edits kept through pack updates and a Form view for SNBT files
 - ✅ **1.0.0**: this fork's first release, with its own version numbers from here on: everything in upstream 0.15.0
